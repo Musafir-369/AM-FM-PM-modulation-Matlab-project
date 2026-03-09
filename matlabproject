@@ -1,0 +1,131 @@
+%% Voice Signal Modulation and Demodulation System
+% Author: [Your Name]
+% Description: This script performs spectral analysis on a voice signal, 
+% suggests a modulation technique, and executes AM/FM/PM modulation 
+% followed by signal recovery (demodulation).
+
+clc; clear; close all;
+
+%% Step 1: Load and Pre-process Voice Signal
+[voice_signal, fs] = audioread('femalevoice.wav');
+
+% Convert to mono if stereo
+if size(voice_signal, 2) > 1
+    voice_signal = mean(voice_signal, 2);
+end
+
+% Normalize audio signal
+voice_signal = voice_signal / max(abs(voice_signal));
+
+% Play the original voice input
+disp('📢 Playing original voice...');
+sound(voice_signal, fs);
+
+% --- Visualization: Original Signal ---
+figure('Name', 'Signal Analysis', 'NumberTitle', 'off');
+subplot(3,1,1);
+plot((1:length(voice_signal))/fs, voice_signal, 'Color', [0 0.4470 0.7410]);
+xlabel('Time (s)'); ylabel('Amplitude');
+title('📊 Recorded Voice Signal');
+grid on;
+
+% --- Compute Power Spectrum Density (PSD) ---
+N = length(voice_signal);
+[pxx, f] = pwelch(voice_signal, hamming(floor(N/4)), [], [], fs, 'centered');
+
+% Plot PSD
+subplot(3,1,2);
+plot(f/1e3, 10*log10(pxx), 'Color', [0.8500 0.3250 0.0980]); 
+grid on;
+xlabel('Frequency (kHz)'); ylabel('Power/Frequency (dB/Hz)');
+title('📉 Power Spectrum Density (PSD)');
+
+%% Step 2: Intelligent Modulation Suggestion
+threshold = mean(pxx) * 0.5;
+free_bands = f(pxx < threshold);
+
+if isempty(free_bands)
+    suggested_mod_type = 'Amplitude Modulation';
+elseif max(free_bands) - min(free_bands) > 100e3
+    suggested_mod_type = 'Frequency Modulation';
+elseif max(free_bands) - min(free_bands) > 50e3
+    suggested_mod_type = 'Phase Modulation';
+else
+    suggested_mod_type = 'Amplitude Modulation';
+end
+
+fprintf('\n💡 Suggested Modulation based on PSD: %s\n', suggested_mod_type);
+disp('Select Modulation Type:');
+disp('1: Amplitude Modulation (AM)');
+disp('2: Frequency Modulation (FM)');
+disp('3: Phase Modulation (PM)');
+mod_type_input = input('Enter choice (1/2/3): ');
+
+switch mod_type_input
+    case 1, mod_type = 'Amplitude Modulation';
+    case 2, mod_type = 'Frequency Modulation';
+    case 3, mod_type = 'Phase Modulation';
+    otherwise
+        error('Invalid choice! Please restart and enter 1, 2, or 3.');
+end
+
+fprintf('🚀 Selected Modulation: %s\n', mod_type);
+
+%% Step 3: Modulation Process
+fc = 100e3; % Carrier frequency (100 kHz)
+t = (0:length(voice_signal)-1)/fs; 
+t = t(:); % Ensure t is a column vector
+
+switch mod_type
+    case 'Amplitude Modulation'
+        % Standard AM: (1 + m*f(t)) * cos(wc*t)
+        modulated_signal = (1 + 0.7 * voice_signal) .* cos(2 * pi * fc * t);
+    case 'Frequency Modulation'
+        kf = 75; % Frequency deviation constant
+        modulated_signal = cos(2 * pi * fc * t + 2 * pi * kf * cumsum(voice_signal) / fs);
+    case 'Phase Modulation'
+        kp = pi; % Phase deviation constant
+        modulated_signal = cos(2 * pi * fc * t + kp * voice_signal);
+end
+
+% Plot Modulated Signal (Zoomed in to see cycles)
+subplot(3,1,3);
+plot(t(1:1000), modulated_signal(1:1000), 'Color', [0.4660 0.6740 0.1880]);
+xlabel('Time (s)'); ylabel('Amplitude');
+title(['🔊 Modulated Signal - ', mod_type]);
+grid on;
+
+%% Step 4: Demodulation & Recovery
+disp('🔄 Demodulating signal...');
+switch mod_type
+    case 'Amplitude Modulation'
+        envelope = abs(hilbert(modulated_signal)); 
+        demodulated_signal = (envelope - mean(envelope)) / 0.7;
+        
+    case 'Frequency Modulation'
+        inst_phase = unwrap(angle(hilbert(modulated_signal))); 
+        demodulated_signal = diff(inst_phase) * (fs / (2 * pi * 75));
+        demodulated_signal = [demodulated_signal; demodulated_signal(end)];
+        
+    case 'Phase Modulation'
+        inst_phase = unwrap(angle(hilbert(modulated_signal))); % Using Hilbert for better phase tracking
+        demodulated_signal = diff(inst_phase) * (fs / pi); 
+        demodulated_signal = [demodulated_signal; demodulated_signal(end)];
+end
+
+% Post-processing: Filtering & Normalization
+demodulated_signal = bandpass(demodulated_signal, [300, 4000], fs);
+demodulated_signal = demodulated_signal / max(abs(demodulated_signal));
+
+% Visualizing Recovered Signal
+figure('Name', 'Recovered Signal', 'NumberTitle', 'off');
+plot((1:length(demodulated_signal))/fs, demodulated_signal, 'm');
+xlabel('Time (s)'); ylabel('Amplitude');
+title(['📥 Recovered Audio Signal - ', mod_type]);
+grid on;
+
+%% Step 5: Audio Playback
+pause(1);
+disp('👂 Playing recovered voice...');
+sound(demodulated_signal, fs);
+disp('✅ Done.');
